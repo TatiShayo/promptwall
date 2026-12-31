@@ -167,7 +167,9 @@ func (s *scan) addLabels(labels []string) {
 
 func binaryField(parent, key, value string) bool {
 	switch {
-	case parent == "image_url" && key == "url", parent == "file" && key == "file_data":
+	case parent == "image_url" && key == "url":
+		return strings.HasPrefix(value, "data:image/")
+	case parent == "file" && key == "file_data":
 		return strings.HasPrefix(value, "data:")
 	case parent == "input_audio" && key == "data":
 		return true
@@ -230,7 +232,33 @@ func joinedText(content any) string {
 
 // Upstream servers written in Go match keys case-insensitively, so a key that
 // differs only in case from one we interpret would slip past us.
-var reserved = []string{"messages", "model", "stream", "stream_options", "tools", "n", "logprobs"}
+var (
+	reserved        = []string{"messages", "model", "stream", "stream_options", "tools", "n", "logprobs"}
+	reservedMessage = []string{"role", "content", "text", "arguments", "tool_calls", "function", "image_url", "file", "input_audio"}
+)
+
+func badMessageKey(v any) string {
+	switch val := v.(type) {
+	case []any:
+		for _, item := range val {
+			if bad := badMessageKey(item); bad != "" {
+				return bad
+			}
+		}
+	case map[string]any:
+		for k, item := range val {
+			for _, name := range reservedMessage {
+				if k != name && strings.EqualFold(k, name) {
+					return k
+				}
+			}
+			if bad := badMessageKey(item); bad != "" {
+				return bad
+			}
+		}
+	}
+	return ""
+}
 
 func (p *proxy) inspect(body map[string]any) (*scan, *firewall.Verdict) {
 	for k := range body {
@@ -244,6 +272,10 @@ func (p *proxy) inspect(body map[string]any) (*scan, *firewall.Verdict) {
 	messages, ok := body["messages"].([]any)
 	if !ok || len(messages) == 0 {
 		v := malformed("messages must be a non-empty array")
+		return nil, &v
+	}
+	if bad := badMessageKey(messages); bad != "" {
+		v := malformed("unexpected key " + bad)
 		return nil, &v
 	}
 	total := &scan{}
