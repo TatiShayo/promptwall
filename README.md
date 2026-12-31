@@ -1,15 +1,31 @@
-# promptwall — Sub-Millisecond LLM Firewall & PII Reverse Proxy
+# promptwall: LLM proxy with injection rules, redaction and a token budget
 
-Drop-in OpenAI-compatible HTTP reverse proxy written in zero-dependency Go.
+A dependency-free Go proxy for `POST /v1/chat/completions`.
 
-## Capabilities
-- **Sub-Millisecond Deterministic Fast-Path:** Strips zero-width/BiDi Unicode evasion characters and blocks prompt overrides (`PW-001`), system prompt extraction (`PW-002`), jailbreaks (`PW-003`), and exfiltration directives (`PW-004`).
-- **Bidirectional PII & Secret Redaction:** Scrubs SSNs, credit cards, emails, and API keys (`sk_live_`, `AIza`, `ghp_`) from both prompts and model completions.
-- **Per-User Token Circuit Breaker (`PW-429`):** Enforces per-user token budgets to stop prompt-injection DoS and wallet drain.
-- **AI-SIEM Telemetry:** Emits structured JSONL audit logs directly consumable by `ai-siem`.
-
-## Quick Start & Benchmarks
 ```bash
-go test -v -bench=. ./...
-go run ./cmd/promptwall --addr :8080 --upstream http://127.0.0.1:11434
+go test -bench=. ./...
+go run ./cmd/promptwall --upstream http://127.0.0.1:11434 --audit-log audit.jsonl
 ```
+
+Point your client at `http://127.0.0.1:8080/v1`.
+
+## What it does
+
+- **Refuses** (`403`) prompt override (`PW-001`), system prompt extraction (`PW-002`), jailbreak (`PW-003`) and exfiltration (`PW-004`) phrasing, including versions disguised with invisible characters or look-alike letters.
+- **Redacts** SSNs, card numbers, emails, API keys, JWTs and private keys in prompts and completions.
+- **Limits** tokens per caller per minute (`429`, `PW-429`).
+- **Logs** every verdict as JSONL for [`ai-siem`](https://github.com/TatiShayo/ai-siem).
+
+## Flags
+
+| Flag | Default | |
+|---|---|---|
+| `--addr` | `127.0.0.1:8080` | Listen address |
+| `--upstream` | `http://127.0.0.1:11434` | OpenAI-compatible server |
+| `--max-tokens` | `8000` | Estimated tokens per caller per minute |
+| `--audit-log` | stdout | JSONL file |
+| `--trust-system-prompt` | off | Skip injection rules for system and developer messages |
+| `--trust-user-header` | off | Budget by `X-User-ID`. Only behind a gateway that authenticates and overwrites it |
+| `--upstream-timeout` | `2m` | |
+
+It does not authenticate callers. See [WALKTHROUGH.md](WALKTHROUGH.md) for limits.
