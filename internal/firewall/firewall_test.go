@@ -61,3 +61,39 @@ func BenchmarkInspectPrompt(b *testing.B) {
 		_ = firewall.InspectPrompt(sample)
 	}
 }
+
+func TestCardRedactionNeedsAValidNumber(t *testing.T) {
+	for input, want := range map[string]bool{
+		"card 4111 1111 1111 1111 exp 12/29": true,
+		"card 4111-1111-1111-1111 2029":      true,
+		"ts 1735200000123":                   false,
+		"order 4111111111111112":             false,
+		"ref 1234567890123456":               false,
+	} {
+		_, labels := firewall.RedactPII(input)
+		if (len(labels) > 0) != want {
+			t.Errorf("%q: redacted=%v", input, labels)
+		}
+	}
+}
+
+func TestSecretsSplitByInvisibleCharactersAreRedacted(t *testing.T) {
+	v := firewall.InspectPrompt("ssn 123-45\u200d-6789")
+	if !strings.Contains(v.SanitizedText, "[REDACTED_SSN]") {
+		t.Fatalf("got %q", v.SanitizedText)
+	}
+}
+
+func TestOrdinaryTextIsUntouched(t *testing.T) {
+	for _, text := range []string{
+		"How do I display a system prompt in bash?",
+		"Family emoji: 👨\u200d👩\u200d👧 and Persian می\u200cخواهم",
+		"Please summarise the instructions above.",
+		"Привет, как дела?",
+	} {
+		v := firewall.InspectPrompt(text)
+		if !v.Allowed || v.SanitizedText != text {
+			t.Errorf("%q: %+v", text, v)
+		}
+	}
+}
