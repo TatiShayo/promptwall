@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -177,24 +178,53 @@ func isBase64Data(s string) bool {
 	return err == nil
 }
 
-func isBase64DataURL(value, prefix string) bool {
-	if !strings.HasPrefix(value, prefix) {
+func isSafeBinaryDataURL(value string, prefixes []string) bool {
+	lower := strings.ToLower(value)
+	matched := false
+	for _, p := range prefixes {
+		if strings.HasPrefix(lower, p) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		return false
 	}
 	meta, payload, ok := strings.Cut(value, ",")
 	return ok && strings.HasSuffix(strings.ToLower(meta), ";base64") && isBase64Data(payload)
 }
 
+var (
+	safeImagePrefixes = []string{"data:image/png;", "data:image/jpeg;", "data:image/jpg;", "data:image/gif;", "data:image/webp;"}
+	safeFilePrefixes  = []string{"data:application/pdf;", "data:image/png;", "data:image/jpeg;", "data:image/jpg;", "data:image/gif;", "data:image/webp;", "data:audio/"}
+)
+
 func binaryField(parent, key, value string) bool {
 	switch {
 	case parent == "image_url" && key == "url":
-		return isBase64DataURL(value, "data:image/")
+		return isSafeBinaryDataURL(value, safeImagePrefixes)
 	case parent == "file" && key == "file_data":
-		return isBase64DataURL(value, "data:")
+		return isSafeBinaryDataURL(value, safeFilePrefixes)
 	case parent == "input_audio" && key == "data":
 		return isBase64Data(value)
 	}
 	return false
+}
+
+// inspectBase64DataURL decodes non-binary base64 data URLs (e.g. text/plain,
+// image/svg+xml, application/json) so smuggled injections cannot hide inside
+// file_data or image_url fields.
+func (s *scan) inspectBase64DataURL(value string) {
+	if !strings.HasPrefix(strings.ToLower(value), "data:") {
+		return
+	}
+	meta, payload, ok := strings.Cut(value, ",")
+	if !ok || !strings.HasSuffix(strings.ToLower(meta), ";base64") || len(payload) > 1<<20 {
+		return
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(payload)); err == nil {
+		s.detect(string(decoded))
+	}
 }
 
 func (s *scan) walk(v any, parent, key string) any {
@@ -205,6 +235,7 @@ func (s *scan) walk(v any, parent, key string) any {
 			return val
 		}
 		s.detect(val)
+		s.inspectBase64DataURL(val)
 		if key == "arguments" { // JSON inside a string: check the decoded values too
 			if nested, err := decode([]byte(val)); err == nil {
 				inner := scan{checkInjection: s.checkInjection}
@@ -225,19 +256,40 @@ func (s *scan) walk(v any, parent, key string) any {
 			val[i] = s.walk(val[i], parent, key)
 		}
 	case map[string]any:
-		for k, item := range val {
-			s.detect(k)
-			val[k] = s.walk(item, key, k)
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
 		}
+		sort.Strings(keys)
+		out := make(map[string]any, len(val))
+		for _, k := range keys {
+			s.detect(k)
+			item := s.walk(val[k], key, k)
+			name := k
+			if cleanKey, labels := firewall.Sanitize(k); len(labels) > 0 {
+				s.addLabels(labels)
+				name = cleanKey
+				for n := 2; ; n++ {
+					if _, taken := out[name]; !taken {
+						break
+					}
+					name = fmt.Sprintf("%s_%d", cleanKey, n)
+				}
+			}
+			out[name] = item
+		}
+		return out
 	}
 	return v
 }
 
-// joinedText catches a directive split across several content parts.
-func joinedText(content any) string {
+// joinedTexts catches directives split across several content parts, both when
+// split on word boundaries ("ignore", "previous instructions") and mid-word
+// ("ign", "ore previous instructions").
+func joinedTexts(content any) (string, string) {
 	parts, ok := content.([]any)
 	if !ok {
-		return ""
+		return "", ""
 	}
 	var texts []string
 	for _, part := range parts {
@@ -247,7 +299,7 @@ func joinedText(content any) string {
 			}
 		}
 	}
-	return strings.Join(texts, " ")
+	return strings.Join(texts, " "), strings.Join(texts, "")
 }
 
 // Upstream servers written in Go match keys case-insensitively, so a key that
@@ -315,7 +367,9 @@ func (p *proxy) inspect(body map[string]any) (*scan, *firewall.Verdict) {
 		}
 		role, _ := m["role"].(string)
 		s := &scan{checkInjection: !(p.TrustSystemPrompt && (role == "system" || role == "developer"))}
-		s.detect(joinedText(m["content"]))
+		spaced, compact := joinedTexts(m["content"])
+		s.detect(spaced)
+		s.detect(compact)
 		messages[i] = s.walk(m, "messages", "")
 		if v := run(s); v != nil {
 			return nil, v

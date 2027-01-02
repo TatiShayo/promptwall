@@ -22,3 +22,32 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      - name: Benchmarks and Fuzz Smoke
+        if: matrix.go == 'stable'
+        shell: bash
+        run: |
+          EVAL_OUT=$(go test -v -run TestHardNegativeAndAdversarialEval ./internal/firewall)
+          echo "$EVAL_OUT"
+          BENCH_OUT=$(go test -run='^$' -bench=. -benchmem -benchtime=500ms ./...)
+          echo "$BENCH_OUT"
+          go test -run='^$' -fuzz=FuzzInspectPrompt -fuzztime=3s ./internal/firewall
+          go test -run='^$' -fuzz=FuzzSanitizeDocument -fuzztime=3s ./internal/firewall
+          go test -run='^$' -fuzz=FuzzStrictJSONCheck -fuzztime=3s ./internal/strictjson
+          {
+            echo "## promptwall Benchmark & Evaluation Summary"
+            echo ""
+            echo "### Hard-Negative Benign vs. Adversarial Corpus (PINT/BIPIA-style)"
+            echo "$EVAL_OUT" | grep -E '^PROMPTWALL_EVAL\|' | awk -F'|' '{
+              for (i=2; i<=NF; i++) { split($i, kv, "="); m[kv[1]] = kv[2] }
+              printf "| Metric | Value |\n|---|---|\n"
+              printf "| Adversarial Recall | %s (TP=%s, FN=%s) |\n", m["recall"], m["tp"], m["fn"]
+              printf "| Benign Hard-Negative FPR | %s (FP=%s, TN=%s) |\n", m["fpr"], m["fp"], m["tn"]
+              printf "| Latency (p50 / p95 / p99) | %s µs / %s µs / %s µs |\n", m["p50_us"], m["p95_us"], m["p99_us"]
+              printf "| Throughput | %s ops/sec |\n", m["ops_sec"]
+            }'
+            echo ""
+            echo "### Go Microbenchmarks (\`go test -bench=. -benchmem\`)"
+            echo '```text'
+            echo "$BENCH_OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
