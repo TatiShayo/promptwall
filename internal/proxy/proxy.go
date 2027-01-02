@@ -3,6 +3,7 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log"
@@ -165,14 +166,33 @@ func (s *scan) addLabels(labels []string) {
 	}
 }
 
+func isBase64Data(s string) bool {
+	if s == "" {
+		return false
+	}
+	if _, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return true
+	}
+	_, err := base64.RawStdEncoding.DecodeString(s)
+	return err == nil
+}
+
+func isBase64DataURL(value, prefix string) bool {
+	if !strings.HasPrefix(value, prefix) {
+		return false
+	}
+	meta, payload, ok := strings.Cut(value, ",")
+	return ok && strings.HasSuffix(strings.ToLower(meta), ";base64") && isBase64Data(payload)
+}
+
 func binaryField(parent, key, value string) bool {
 	switch {
 	case parent == "image_url" && key == "url":
-		return strings.HasPrefix(value, "data:image/")
+		return isBase64DataURL(value, "data:image/")
 	case parent == "file" && key == "file_data":
-		return strings.HasPrefix(value, "data:")
+		return isBase64DataURL(value, "data:")
 	case parent == "input_audio" && key == "data":
-		return true
+		return isBase64Data(value)
 	}
 	return false
 }
@@ -376,7 +396,9 @@ func (p *proxy) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Charge for everything the model will read, keys and tool schemas included.
-	if !p.Breaker.Allow(c.key, (len(forwarded)-result.binary)/4+1) {
+	// Base64 media payloads still pay a reduced rate so oversized media cannot bypass budgets.
+	tokens := (len(forwarded)-result.binary)/4 + result.binary/512 + 1
+	if !p.Breaker.Allow(c.key, tokens) {
 		w.Header().Set("Retry-After", "60")
 		p.reject(w, c, http.StatusTooManyRequests, "budget_exceeded", firewall.Verdict{RuleID: "PW-429", Reason: "token budget exceeded", Severity: "high"})
 		return
