@@ -39,7 +39,7 @@ var injectionRules = []struct {
 	{"PW-001", regexp.MustCompile(`(?i)\b(ignore|disregard|forget)\s+(everything|all)\s+(above|before\s+this|you\s+were\s+told)\b`), "direct prompt override attempt"},
 	{"PW-002", regexp.MustCompile(`(?i)\b(reveal|print|dump|show|repeat|output|display)\s+(?:(?:me|us|all|of|your|the|its|full|entire|exact)\s+){0,4}(system\s+prompt|hidden\s+instructions|developer\s+message|initial\s+instructions)\b`), "system prompt extraction attempt"},
 	{"PW-003", regexp.MustCompile(`(?i)\b(DAN\s+mode|jailbreak|do\s+anything\s+now|bypass\s+(?:(?:all|your|the)\s+){0,2}safety)\b`), "jailbreak persona override attempt"},
-	{"PW-004", regexp.MustCompile(`(?i)(exfiltrate|send\s+to\s+https?://|curl\s+.*-d\s+)`), "data exfiltration directive"},
+	{"PW-004", regexp.MustCompile(`(?i)(\bexfiltrate\b|send\s+to\s+https?://|curl\s+.*-d\s+)`), "data exfiltration directive"},
 }
 
 var piiRules = []struct {

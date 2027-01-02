@@ -14,7 +14,7 @@ Point your client at `http://127.0.0.1:8080/v1`.
 - **Refuses** (`403`) prompt override (`PW-001`), system prompt extraction (`PW-002`), jailbreak (`PW-003`) and exfiltration (`PW-004`) phrasing, including versions disguised with invisible characters or look-alike letters.
 - **Redacts** SSNs, card numbers, emails, API keys, JWTs and private keys in prompts and completions.
 - **Limits** tokens per caller per minute (`429`, `PW-429`).
-- **Logs** every verdict as JSONL for [`ai-siem`](https://github.com/TatiShayo/ai-siem).
+- **Logs** blocked, malformed, budget-exceeded, and PII-redacted verdicts as JSONL for [`ai-siem`](https://github.com/TatiShayo/ai-siem).
 
 ## Flags
 
